@@ -82,7 +82,8 @@ type Stdio struct {
 // collects it, the exit is still published, with Reaped.Unknown set and its
 // status lost. If it is not a child at all (a shim, a daemonising program),
 // its exit cannot be seen: the Reaper logs an error and publishes nothing
-// while the process is there.
+// while the process is there; its end is only noticed when another child's
+// start or exit wakes the Reaper.
 type Runtime interface {
 	// Name is a short identifier ("crun", "exec", "fake") used in logs.
 	Name() string

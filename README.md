@@ -44,8 +44,10 @@ over a small `Spec` of `Proc`s.
   direct child and leave the waiting to the reaper: if it waits itself, the
   exit arrives with `Reaped.Unknown` set and counts as a failure; for a PID
   that is not a child, an error is logged and nothing is published while the
-  process is there. A full events buffer delays the reaping rather than
-  losing an exit. Running as PID 1 on OpenBSD is not supported. A supervisor killed outright leaves its processes running; a
+  process is there, and its end is only noticed when another child's start or
+  exit wakes the reaper. If `State` could not tell a PID after the start, that
+  process's exit is not seen until `Stop` asks again and watches it. A full
+  events buffer delays the reaping rather than losing an exit. Running as PID 1 on OpenBSD is not supported. A supervisor killed outright leaves its processes running; a
   restarted one does not know about them.
 - **Portable** — each reaper sits behind a build tag; on macOS/Windows
   `Reaper.Run` is a no-op stub so `go build`/`go vet`/`go test`

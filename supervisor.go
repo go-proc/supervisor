@@ -307,6 +307,10 @@ func (s *Supervisor) survivors(ctx context.Context) (ids []string, starting bool
 				s.pidIndex[found] = p.ID
 			}
 			s.mu.Unlock()
+			// Watched as startOne would have, or its exit is never seen.
+			if pid > 0 {
+				s.reaper.watch(pid)
+			}
 		}
 		if pid > 1 {
 			ids = append(ids, p.ID)

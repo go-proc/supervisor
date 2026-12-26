@@ -4,12 +4,14 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -219,4 +221,38 @@ func TestOpenBSDSupervisorRestartsKilledProcess(t *testing.T) {
 		t.Fatal("Run did not return after Stop")
 	}
 	cancel()
+}
+
+// lateRuntime cannot tell the PID at the first State call.
+type lateRuntime struct {
+	execRuntime
+	asked atomic.Int32
+}
+
+func (l *lateRuntime) State(ctx context.Context, id string) (string, int, error) {
+	if l.asked.Add(1) == 1 {
+		return "", 0, errors.New("state not ready")
+	}
+	return l.execRuntime.State(ctx, id)
+}
+
+// A PID that only Stop learns is watched like any other: its exit is seen.
+func TestOpenBSDStopWatchesPIDLearnedLate(t *testing.T) {
+	rt := &lateRuntime{execRuntime: execRuntime{cmds: map[string]string{}, pids: map[string]int{}}}
+	r := running(t)
+	s := New(nil, rt, r, &Spec{Procs: []Proc{{ID: "svc", Target: "exec sleep 60", Restart: RestartAlways}}})
+	errc := make(chan error, 1)
+	go func() { errc <- s.Run(context.Background()) }()
+	waitFor(t, 5*time.Second, func() bool { return rt.asked.Load() == 1 })
+
+	begin := time.Now()
+	s.Stop(context.Background(), 10*time.Second)
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("Stop used its grace: %v", took)
+	}
+	select {
+	case <-errc:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after Stop")
+	}
 }
