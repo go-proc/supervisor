@@ -60,7 +60,17 @@ func TestOpenBSDFullBufferLeavesZombie(t *testing.T) {
 	fill(r)
 	pid := exitedChild(t)
 	r.watch(pid)
-	r.drain()
+	// In a goroutine: a drain that sends anyway blocks, and must fail here.
+	deferred := make(chan bool, 1)
+	go func() { deferred <- r.drain() }()
+	select {
+	case d := <-deferred:
+		if !d {
+			t.Fatal("drain did not defer on a full buffer")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("drain blocked on a full buffer")
+	}
 	for len(r.events) > 0 {
 		<-r.events
 	}
