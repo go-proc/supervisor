@@ -32,7 +32,9 @@ over a small `Spec` of `Proc`s.
 - **Supervisor** — start each `Proc` via the `Runtime`, index its pid, and on
   exit apply `RestartNever` / `RestartOnFailure` / `RestartAlways`.
 - **Clean shutdown** — `Stop` sends `SIGTERM`, waits a grace period, then
-  `SIGKILL`s survivors, disabling restart for the rest of its life.
+  `SIGKILL`s survivors, disabling restart for the rest of its life. A restart
+  in flight is waited for and its process signalled too; a process whose exit
+  was already consumed is not signalled, and neither is a PID of 1 or lower.
 - **Pluggable runtime** — implement the six-method `Runtime` interface and the
   supervisor drives anything: OCI runtimes, plain processes, fakes.
 - **Portable** — the Linux-only subreaper sits behind a build tag; on
