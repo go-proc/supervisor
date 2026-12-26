@@ -32,11 +32,25 @@ over a small `Spec` of `Proc`s.
 - **Supervisor** — start each `Proc` via the `Runtime`, index its pid, and on
   exit apply `RestartNever` / `RestartOnFailure` / `RestartAlways`.
 - **Clean shutdown** — `Stop` sends `SIGTERM`, waits a grace period, then
-  `SIGKILL`s survivors, disabling restart for the rest of its life.
+  `SIGKILL`s survivors, disabling restart for the rest of its life. A restart
+  in flight is waited for and its process signalled too; a process whose exit
+  was already consumed is not signalled, and neither is a PID of 1 or lower.
 - **Pluggable runtime** — implement the six-method `Runtime` interface and the
   supervisor drives anything: OCI runtimes, plain processes, fakes.
-- **Portable** — the Linux-only subreaper sits behind a build tag; on
-  macOS/Windows `Reaper.Run` is a no-op stub so `go build`/`go vet`/`go test`
+- **OpenBSD** — there is no subreaper there (orphans go to `init(8)`), so the
+  reaper waits for the supervisor's own children one PID at a time, never
+  `Wait4(-1)`: restart policies work, and `os/exec` users elsewhere in the
+  program keep their exit statuses. A `Runtime` must report the PID of a
+  direct child and leave the waiting to the reaper: if it waits itself, the
+  exit arrives with `Reaped.Unknown` set and counts as a failure; for a PID
+  that is not a child, an error is logged and nothing is published while the
+  process is there, and its end is only noticed when another child's start or
+  exit wakes the reaper. If `State` could not tell a PID after the start, that
+  process's exit is not seen until `Stop` asks again and watches it. A full
+  events buffer delays the reaping rather than losing an exit. Running as PID 1 on OpenBSD is not supported. A supervisor killed outright leaves its processes running; a
+  restarted one does not know about them.
+- **Portable** — each reaper sits behind a build tag; on macOS/Windows
+  `Reaper.Run` is a no-op stub so `go build`/`go vet`/`go test`
   stay green everywhere. The supervisor logic itself is platform-independent.
 
 CGO-free, dependency-free, **100% test coverage** (measured on the Linux lane
@@ -117,9 +131,9 @@ type Runtime interface {
 }
 
 // Reaper: PID-1 subreaper.
-type Reaped struct { PID, ExitStatus int; Signaled bool; Signal int }
+type Reaped struct { PID, ExitStatus int; Signaled bool; Signal int; Unknown bool }
 func NewReaper(log *slog.Logger) *Reaper
-func (r *Reaper) Run(ctx context.Context)          // Linux: SIGCHLD+Wait4 ; else no-op stub
+func (r *Reaper) Run(ctx context.Context)          // Linux: Wait4(-1) ; OpenBSD: per own child ; else no-op
 func (r *Reaper) Events() <-chan Reaped
 
 // Supervisor.
