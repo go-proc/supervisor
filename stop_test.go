@@ -36,6 +36,18 @@ func mustClose(t *testing.T, done <-chan struct{}) {
 	}
 }
 
+// result returns what Run returned, failing the test if it does not return.
+func result(t *testing.T, errc <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-errc:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+		return nil
+	}
+}
+
 // pids makes a fake State hook that hands out the given pids in order.
 func pids(list ...int) func(string) (string, int, error) {
 	var n atomic.Int64
@@ -58,7 +70,7 @@ func TestStop_AfterRestartKillsProcessIgnoringTERM(t *testing.T) {
 
 	const grace = 200 * time.Millisecond
 	begin := time.Now()
-	s.Stop(context.Background(), grace)
+	mustClose(t, stop(s, grace))
 	if got := time.Since(begin); got < grace {
 		t.Errorf("Stop returned after %v; the restarted process has not exited", got)
 	}
@@ -87,7 +99,11 @@ func blockedRestart(t *testing.T) (s *Supervisor, fake *fakeRuntime, reaper *Rea
 	run(t, s)
 	waitFor(t, time.Second, func() bool { return s.hasPID(200) })
 	reaper.events <- Reaped{PID: 200, ExitStatus: 1}
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no restart")
+	}
 	return s, fake, reaper, release
 }
 
@@ -143,7 +159,7 @@ func TestStop_NeverSignalsReapedProcess(t *testing.T) {
 	reaper.events <- Reaped{PID: 100}
 	reaper.events <- Reaped{PID: 101}
 	waitFor(t, time.Second, func() bool { return !s.hasPID(101) })
-	s.Stop(context.Background(), time.Second)
+	mustClose(t, stop(s, time.Second))
 	if kl := fake.killList(); len(kl) != 0 {
 		t.Fatalf("kills = %v; both processes were already reaped", kl)
 	}
@@ -162,10 +178,10 @@ func TestStop_NeverSignalsAfterFailedRestart(t *testing.T) {
 	errc := run(t, s)
 	waitFor(t, time.Second, func() bool { return s.hasPID(300) })
 	reaper.events <- Reaped{PID: 300, ExitStatus: 1}
-	if err := <-errc; err != nil {
+	if err := result(t, errc); err != nil {
 		t.Fatal(err)
 	}
-	s.Stop(context.Background(), time.Second)
+	mustClose(t, stop(s, time.Second))
 	if kl := fake.killList(); len(kl) != 0 {
 		t.Fatalf("kills = %v; nothing is running", kl)
 	}
@@ -183,7 +199,7 @@ func TestStop_NeverSignalsPIDOneOrLower(t *testing.T) {
 			defer s.mu.Unlock()
 			return s.states["a"] != nil && s.states["a"].starts == 1
 		})
-		s.Stop(context.Background(), 10*time.Millisecond)
+		mustClose(t, stop(s, 10*time.Millisecond))
 		if kl := fake.killList(); len(kl) != 0 {
 			t.Errorf("pid %d: kills = %v; want none", pid, kl)
 		}
@@ -201,7 +217,7 @@ func TestStop_RetriesUnknownPID(t *testing.T) {
 		defer s.mu.Unlock()
 		return s.states["a"].starts == 1
 	})
-	s.Stop(context.Background(), 10*time.Millisecond)
+	mustClose(t, stop(s, 10*time.Millisecond))
 	if kl := fake.killList(); !slices.Equal(kl, []string{"a:TERM", "a:KILL"}) {
 		t.Fatalf("kills = %v; want [a:TERM a:KILL]", kl)
 	}
@@ -210,8 +226,8 @@ func TestStop_RetriesUnknownPID(t *testing.T) {
 func TestStop_BeforeRunStartsNothing(t *testing.T) {
 	fake := &fakeRuntime{}
 	s := New(logger(), fake, NewReaper(nil), &Spec{Procs: []Proc{{ID: "a"}}})
-	s.Stop(context.Background(), time.Second)
-	if err := <-run(t, s); err != nil {
+	mustClose(t, stop(s, time.Second))
+	if err := result(t, run(t, s)); err != nil {
 		t.Fatal(err)
 	}
 	if n := fake.createCount(); n != 0 {

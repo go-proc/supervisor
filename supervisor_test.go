@@ -165,7 +165,7 @@ func TestRun_CreateErrorIsFatal(t *testing.T) {
 	boom := errors.New("create boom")
 	fake := &fakeRuntime{onCreate: func(string) error { return boom }}
 	s := New(logger(), fake, NewReaper(nil), &Spec{Procs: []Proc{{ID: "a"}}})
-	err := s.Run(context.Background())
+	err := result(t, run(t, s))
 	if !errors.Is(err, boom) {
 		t.Fatalf("Run err = %v ; want create boom", err)
 	}
@@ -175,7 +175,7 @@ func TestRun_StartErrorDeletesAndIsFatal(t *testing.T) {
 	boom := errors.New("start boom")
 	fake := &fakeRuntime{onStart: func(string) error { return boom }}
 	s := New(logger(), fake, NewReaper(nil), &Spec{Procs: []Proc{{ID: "a"}}})
-	err := s.Run(context.Background())
+	err := result(t, run(t, s))
 	if !errors.Is(err, boom) {
 		t.Fatalf("Run err = %v ; want start boom", err)
 	}
@@ -364,7 +364,7 @@ func TestStop_AllExitedReturnsEarly(t *testing.T) {
 	spec := &Spec{Procs: []Proc{{ID: "a"}}}
 	s := New(logger(), fake, NewReaper(nil), spec)
 	st := seed(s, spec, true)
-	s.Stop(context.Background(), 5*time.Second)
+	mustClose(t, stop(s, 5*time.Second))
 	if !st.stopped {
 		t.Fatal("Stop did not mark process stopped")
 	}
@@ -378,7 +378,7 @@ func TestStop_DeadlineSendsKill(t *testing.T) {
 	spec := &Spec{Procs: []Proc{{ID: "a"}}}
 	s := New(logger(), fake, NewReaper(nil), spec)
 	seed(s, spec, false) // never exits → deadline path
-	s.Stop(context.Background(), 200*time.Millisecond)
+	mustClose(t, stop(s, 200*time.Millisecond))
 	kl := fake.killList()
 	var sawKill bool
 	for _, k := range kl {
@@ -406,5 +406,5 @@ func TestStop_KillTermESRCHSuppressed(t *testing.T) {
 	spec := &Spec{Procs: []Proc{{ID: "a"}}}
 	s := New(logger(), fake, NewReaper(nil), spec)
 	seed(s, spec, false)
-	s.Stop(context.Background(), 20*time.Millisecond)
+	mustClose(t, stop(s, 20*time.Millisecond))
 }
