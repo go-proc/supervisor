@@ -1,11 +1,14 @@
-//go:build openbsd
+//go:build openbsd || (darwin && perpid)
 
 package supervisor
 
 import (
 	"context"
+	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -93,9 +96,10 @@ func TestOpenBSDDoesNotStealExecChildren(t *testing.T) {
 	}
 }
 
-func TestOpenBSDDrainErrorsAndFullBuffer(t *testing.T) {
-	orig := wait4
-	t.Cleanup(func() { wait4 = orig })
+func TestOpenBSDDrainErrors(t *testing.T) {
+	orig, origKill := wait4, kill
+	t.Cleanup(func() { wait4, kill = orig, origKill })
+	kill = func(int, syscall.Signal) error { return syscall.ESRCH }
 	wait4 = func(pid int, ws *syscall.WaitStatus, _ int, _ *syscall.Rusage) (int, error) {
 		switch pid {
 		case 11:
@@ -109,15 +113,42 @@ func TestOpenBSDDrainErrorsAndFullBuffer(t *testing.T) {
 		return pid, nil
 	}
 	r := NewReaper(nil)
-	for len(r.events) < cap(r.events) {
-		r.events <- Reaped{}
-	}
 	for pid := 11; pid <= 14; pid++ {
 		r.watch(pid)
 	}
-	r.drain()
+	if r.drain() {
+		t.Fatal("drain deferred with room in Events")
+	}
 	if len(r.w.pids) != 2 {
 		t.Fatalf("watched = %v ; want 12 and 13 kept", r.w.pids)
+	}
+	got := map[int]Reaped{}
+	for len(r.events) > 0 {
+		ev := <-r.events
+		got[ev.PID] = ev
+	}
+	want := map[int]Reaped{
+		11: {PID: 11, ExitStatus: -1, Unknown: true},
+		14: {PID: 14, ExitStatus: 1},
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("events = %+v ; want %+v", got, want)
+	}
+}
+
+// ECHILD for a process that is still there does not mean it exited.
+func TestOpenBSDProcessThatIsNotAChild(t *testing.T) {
+	var out strings.Builder
+	r := NewReaper(slog.New(slog.NewTextHandler(&out, nil)))
+	r.watch(1) // init: alive and never our child
+	for range 3 {
+		r.drain()
+	}
+	if len(r.events) != 0 || len(r.w.pids) != 1 {
+		t.Fatalf("events = %d, watched = %v ; want none published and 1 kept", len(r.events), r.w.pids)
+	}
+	if n := strings.Count(out.String(), "not a child"); n != 1 {
+		t.Fatalf("reported %d times:\n%s", n, out.String())
 	}
 }
 

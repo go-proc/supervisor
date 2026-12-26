@@ -40,8 +40,12 @@ over a small `Spec` of `Proc`s.
 - **OpenBSD** — there is no subreaper there (orphans go to `init(8)`), so the
   reaper waits for the supervisor's own children one PID at a time, never
   `Wait4(-1)`: restart policies work, and `os/exec` users elsewhere in the
-  program keep their exit statuses. Running as PID 1 on OpenBSD is not
-  supported. A supervisor killed outright leaves its processes running; a
+  program keep their exit statuses. A `Runtime` must report the PID of a
+  direct child and leave the waiting to the reaper: if it waits itself, the
+  exit arrives with `Reaped.Unknown` set and counts as a failure; for a PID
+  that is not a child, an error is logged and nothing is published while the
+  process is there. A full events buffer delays the reaping rather than
+  losing an exit. Running as PID 1 on OpenBSD is not supported. A supervisor killed outright leaves its processes running; a
   restarted one does not know about them.
 - **Portable** — each reaper sits behind a build tag; on macOS/Windows
   `Reaper.Run` is a no-op stub so `go build`/`go vet`/`go test`
@@ -125,7 +129,7 @@ type Runtime interface {
 }
 
 // Reaper: PID-1 subreaper.
-type Reaped struct { PID, ExitStatus int; Signaled bool; Signal int }
+type Reaped struct { PID, ExitStatus int; Signaled bool; Signal int; Unknown bool }
 func NewReaper(log *slog.Logger) *Reaper
 func (r *Reaper) Run(ctx context.Context)          // Linux: Wait4(-1) ; OpenBSD: per own child ; else no-op
 func (r *Reaper) Events() <-chan Reaped

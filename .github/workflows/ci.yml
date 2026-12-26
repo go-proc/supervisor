@@ -29,6 +29,11 @@ jobs:
       - run: go version
       - run: go vet ./...
       - run: go build ./...
+      # Go has no race detector on OpenBSD, so the per-PID reaper is also
+      # built and race-tested on macOS, behind the perpid tag.
+      - name: Race-test the OpenBSD reaper
+        if: runner.os == 'macOS'
+        run: go test -race -tags perpid ./...
       - name: Test + 100% coverage gate
         shell: bash
         run: |

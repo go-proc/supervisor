@@ -177,7 +177,7 @@ func (s *Supervisor) consumeReaper(ctx context.Context) {
 		s.mu.Unlock()
 
 		s.log.Info("process exited",
-			"id", id, "pid", ev.PID, "exit", ev.ExitStatus, "signaled", ev.Signaled)
+			"id", id, "pid", ev.PID, "exit", ev.ExitStatus, "signaled", ev.Signaled, "unknown", ev.Unknown)
 
 		_ = s.rt.Delete(ctx, id)
 
