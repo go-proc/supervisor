@@ -40,6 +40,29 @@ jobs:
           awk -v t="$cov" 'BEGIN { exit !(t+0 >= 100.0) }' || {
             echo "::error::coverage ${cov}% < 100%"; exit 1; }
 
+  # The OpenBSD reaper is compiled and run only on OpenBSD, in a VM on the
+  # Linux runner, so its tests and coverage are gated there.
+  openbsd:
+    name: test (openbsd 7.9 amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          release: '7.9'
+          usesh: true
+          prepare: pkg_add go
+          run: |
+            set -e
+            export GOTOOLCHAIN=go1.27.3
+            go version
+            go vet ./...
+            go test -v -run 'OpenBSD|Reaper' .
+            go test -coverprofile=c.out ./...
+            go tool cover -func=c.out | tee cover.txt
+            grep -q '^total:.*100\.0%' cover.txt
+
   # Validate the library on the six supported 64-bit targets. amd64/arm64
   # run natively; the rest run the suite under qemu-user. The real
   # SIGCHLD/Wait4 subreaper tests skip themselves under qemu-user (which

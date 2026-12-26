@@ -17,10 +17,11 @@
 // interprets what a Proc actually is beyond its identity and restart
 // policy.
 //
-// Portability: the subreaper (SIGCHLD + syscall.Wait4) is Linux-specific
-// and lives behind a build tag; on other platforms Reaper.Run is a stub
-// that simply blocks until its context is cancelled, so consumers build
-// and vet cleanly everywhere.
+// Portability: the subreaper (SIGCHLD + Wait4(-1)) is Linux-specific and
+// lives behind a build tag. On OpenBSD, which has no subreaper, the Reaper
+// waits for the Supervisor's own children one PID at a time. On other
+// platforms Reaper.Run is a stub that simply blocks until its context is
+// cancelled, so consumers build and vet cleanly everywhere.
 package supervisor
 
 import (
@@ -106,13 +107,15 @@ type Reaped struct {
 	Signal int
 }
 
-// Reaper consumes SIGCHLD and reaps every child the kernel hands this
-// process, publishing a Reaped per collected zombie on a channel the
-// Supervisor drains to correlate exits. The channel is closed when Run
-// returns.
+// Reaper consumes SIGCHLD and reaps exited children, publishing a Reaped
+// per collected zombie on a channel the Supervisor drains to correlate
+// exits. On Linux it reaps every child the kernel hands this process; on
+// OpenBSD only the children the Supervisor started. The channel is closed
+// when Run returns.
 type Reaper struct {
 	log    *slog.Logger
 	events chan Reaped
+	w      watcher
 }
 
 // NewReaper builds a Reaper. A nil log is replaced by a discard logger.
@@ -120,7 +123,7 @@ func NewReaper(log *slog.Logger) *Reaper {
 	if log == nil {
 		log = discardLogger()
 	}
-	return &Reaper{log: log, events: make(chan Reaped, 64)}
+	return &Reaper{log: log, events: make(chan Reaped, 64), w: newWatcher()}
 }
 
 // Events returns the channel of reaped children. Receivers must drain it;

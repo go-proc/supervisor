@@ -13,6 +13,13 @@ import (
 // deterministically in tests without spawning real zombies.
 var wait4 = syscall.Wait4
 
+// watcher is empty on Linux: Wait4(-1) needs no list of children.
+type watcher struct{}
+
+func newWatcher() watcher { return watcher{} }
+
+func (r *Reaper) watch(int) {}
+
 // Run subscribes to SIGCHLD and reaps every child the kernel reparents to
 // this process (PID 1 in a microVM). It installs the signal handler
 // before the initial drain so no exit that races startup is missed, then

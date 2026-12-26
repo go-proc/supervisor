@@ -37,8 +37,14 @@ over a small `Spec` of `Proc`s.
   was already consumed is not signalled, and neither is a PID of 1 or lower.
 - **Pluggable runtime** — implement the six-method `Runtime` interface and the
   supervisor drives anything: OCI runtimes, plain processes, fakes.
-- **Portable** — the Linux-only subreaper sits behind a build tag; on
-  macOS/Windows `Reaper.Run` is a no-op stub so `go build`/`go vet`/`go test`
+- **OpenBSD** — there is no subreaper there (orphans go to `init(8)`), so the
+  reaper waits for the supervisor's own children one PID at a time, never
+  `Wait4(-1)`: restart policies work, and `os/exec` users elsewhere in the
+  program keep their exit statuses. Running as PID 1 on OpenBSD is not
+  supported. A supervisor killed outright leaves its processes running; a
+  restarted one does not know about them.
+- **Portable** — each reaper sits behind a build tag; on macOS/Windows
+  `Reaper.Run` is a no-op stub so `go build`/`go vet`/`go test`
   stay green everywhere. The supervisor logic itself is platform-independent.
 
 CGO-free, dependency-free, **100% test coverage** (measured on the Linux lane
@@ -121,7 +127,7 @@ type Runtime interface {
 // Reaper: PID-1 subreaper.
 type Reaped struct { PID, ExitStatus int; Signaled bool; Signal int }
 func NewReaper(log *slog.Logger) *Reaper
-func (r *Reaper) Run(ctx context.Context)          // Linux: SIGCHLD+Wait4 ; else no-op stub
+func (r *Reaper) Run(ctx context.Context)          // Linux: Wait4(-1) ; OpenBSD: per own child ; else no-op
 func (r *Reaper) Events() <-chan Reaped
 
 // Supervisor.

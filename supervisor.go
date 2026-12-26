@@ -141,6 +141,10 @@ func (s *Supervisor) startOne(ctx context.Context, st *procState) error {
 	}
 	abandoned := s.abandoned
 	s.mu.Unlock()
+	// Registered after pidIndex, so the exit cannot arrive unowned.
+	if pid > 0 {
+		s.reaper.watch(pid)
+	}
 	s.log.Info("process started", "id", p.ID, "pid", pid, "starts", st.starts)
 	if abandoned && (pid > 1 || pid == 0) {
 		// Stop gave up waiting for this start; nothing else will.
